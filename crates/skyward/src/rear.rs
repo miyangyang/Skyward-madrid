@@ -1,25 +1,20 @@
-//! The rear-panel status screen of the Xiaomi 18 Pro Max (madrid).
+//! The rear-panel status screen of the Xiaomi 18 Pro series.
 //!
-//! The rear panel is a 596 × 976 DSI display. Its content is drawn in
-//! landscape (976 × 596) and turned a quarter clockwise for scan-out, as
-//! Android's SurfaceFlinger does for it. It has four cards a tap on the rear
-//! touchscreen walks round: the clock, the battery, the system and the links.
-//! While an install, restore or backup is at work, its progress takes over.
+//! The panel is a portrait DSI display (596 × 912 on hongkong, 596 × 976 on
+//! madrid). Its content is drawn in landscape and turned a quarter clockwise
+//! for scan-out, as Android's SurfaceFlinger does for it. It has four cards a
+//! tap on the rear touchscreen walks round: the clock, the battery, the
+//! system and the links. While an install, restore or backup is at work, its
+//! progress takes over.
 
 use anyhow::{anyhow, Result};
+use skyward_config::RearDisplay;
 use skyward_info::DeviceInfo;
 use skyward_install::Stage;
 use skyward_ui::app::{Install, State};
 use skyward_ui::fmt;
 use skyward_ui::surface::kms::KmsSurface;
 use skyward_ui::{Canvas, Fonts, Rgba, Surface};
-
-/// The landscape canvas handed to the renderer.
-const PAGE_W: u32 = 976;
-const PAGE_H: u32 = 596;
-/// The rear panel's preferred mode, and the size of the frame it scans out.
-const SCAN_W: u32 = 596;
-const SCAN_H: u32 = 976;
 
 const BACKGROUND: Rgba = Rgba::rgb(2, 6, 7);
 const INK: Rgba = Rgba::rgb(239, 246, 247);
@@ -28,12 +23,41 @@ const MINT: Rgba = Rgba::rgb(112, 235, 204);
 const WARM: Rgba = Rgba::rgb(255, 163, 122);
 const TRACK: Rgba = Rgba::rgb(29, 43, 45);
 const DOT_OFF: Rgba = Rgba::rgb(45, 64, 68);
-/// The rear camera overlaps a little of the panel. The page is turned a
-/// quarter clockwise into the panel's scan-out frame, so the viewer's left
-/// is the page's +x; keep the whole status layout this far past centre.
-const CAMERA_CLEARANCE: f32 = 44.0;
-/// The centre all the cards keep, clear of the rear camera.
-const CX: f32 = PAGE_W as f32 / 2.0 + CAMERA_CLEARANCE;
+/// The gap kept between the status page and either edge of the visible part.
+const SIDE_MARGIN: f32 = 24.0;
+
+/// The geometry of one panel, from the device configuration.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// The landscape canvas handed to the renderer.
+    page_w: u32,
+    page_h: u32,
+    /// The centre all the cards keep, clear of the rear camera. The page is
+    /// turned a quarter clockwise into the panel's scan-out frame, so the
+    /// viewer's left is the page's +x.
+    cx: f32,
+    /// The usable width after the camera cutout and the side margins. On
+    /// madrid this is 840 px; on hongkong's 296 px cutout it is 568 px.
+    content_w: f32,
+}
+
+impl Layout {
+    fn new(display: &RearDisplay) -> Self {
+        let cutout = display.camera_clearance as f32 * 2.0;
+        let visible_w = display.width as f32 - cutout;
+        Self {
+            page_w: display.width,
+            page_h: display.height,
+            cx: display.width as f32 / 2.0 + display.camera_clearance as f32,
+            content_w: (visible_w - SIDE_MARGIN * 2.0).max(1.0),
+        }
+    }
+
+    /// The portrait mode the panel scans out.
+    fn scan(&self) -> (u32, u32) {
+        (self.page_h, self.page_w)
+    }
+}
 
 /// What the rear panel may use now, as the pages keep it.
 pub struct RearNow<'a> {
@@ -62,18 +86,22 @@ pub struct Rear {
     /// Whether the rear digitizer has been put back into its double-tap gesture
     /// mode for this lit stretch. That is how its taps reach us.
     gesture_armed: bool,
+    layout: Layout,
 }
 
 impl Rear {
     /// Open the second built-in panel from the card the front screen already
-    /// holds. It must be the 596 × 976 rear panel; anything else is refused.
-    pub fn open(front: &KmsSurface) -> Result<Self> {
+    /// holds. Its portrait scan-out mode must be the one the configuration
+    /// names; any other second panel is refused.
+    pub fn open(front: &KmsSurface, display: &RearDisplay) -> Result<Self> {
         let panel = front.open_secondary(1)?;
         let (w, h) = panel.size();
-        if (w, h) != (SCAN_W, SCAN_H) {
-            return Err(anyhow!("the second panel is {w}x{h}, expected the {SCAN_W}x{SCAN_H} madrid rear display"));
+        let layout = Layout::new(display);
+        let (scan_w, scan_h) = layout.scan();
+        if (w, h) != (scan_w, scan_h) {
+            return Err(anyhow!("the second panel is {w}x{h}, expected the {scan_w}x{scan_h} rear display"));
         }
-        Ok(Self { panel, shown: None, page: 0, gesture_armed: false })
+        Ok(Self { panel, shown: None, page: 0, gesture_armed: false, layout })
     }
 
     /// A tap on the rear touchscreen walks to the next card: clock → battery →
@@ -106,8 +134,8 @@ impl Rear {
         // then arrives as Event::RearWake and walks to the next card.
         if !self.gesture_armed {
             match arm_rear_gesture() {
-                Ok(()) => { let _ = skyward_sys::kmsg("madrid rear touch: double-tap gesture armed"); }
-                Err(e) => { let _ = skyward_sys::kmsg(&format!("madrid rear touch: gesture arm failed: {e:#}")); }
+                Ok(()) => { let _ = skyward_sys::kmsg("rear touch: double-tap gesture armed"); }
+                Err(e) => { let _ = skyward_sys::kmsg(&format!("rear touch: gesture arm failed: {e:#}")); }
             }
             self.gesture_armed = true;
         }
@@ -121,9 +149,10 @@ impl Rear {
         // Both panels share one DRM file. The front's page flip travels on the
         // same event queue, so wait for it before the silent rear commit.
         front.settle()?;
-        let image = draw(fonts, self.page, now, progress.as_ref());
-        let mut scan = Canvas::new(SCAN_W, SCAN_H);
-        rotate_clockwise(&image.data, &mut scan.data, PAGE_W, PAGE_H);
+        let image = draw(fonts, self.page, now, progress.as_ref(), &self.layout);
+        let (scan_w, scan_h) = self.layout.scan();
+        let mut scan = Canvas::new(scan_w, scan_h);
+        rotate_clockwise(&image.data, &mut scan.data, self.layout.page_w, self.layout.page_h);
         self.panel.present(&scan)?;
         self.shown = Some(key);
         Ok(())
@@ -364,9 +393,9 @@ fn active_progress(now: &RearNow<'_>) -> Option<Progress> {
     Some(Progress { title: title.to_string(), detail, share })
 }
 
-fn dots(page: &mut Canvas, active: usize) {
+fn dots(page: &mut Canvas, active: usize, layout: &Layout) {
     for i in 0..4usize {
-        let x = CX + (i as f32 - 1.5) * 22.0;
+        let x = layout.cx + (i as f32 - 1.5) * 22.0;
         if i == active {
             page.fill_round_rect(x - 9.0, 550.0, 18.0, 6.0, 3.0, MINT);
         } else {
@@ -375,18 +404,18 @@ fn dots(page: &mut Canvas, active: usize) {
     }
 }
 
-fn heading(page: &mut Canvas, fonts: &Fonts, text: &str) {
-    page.text_center(&fonts.heading, text, CX, 55.0, 36.0, INK);
-    page.fill_round_rect(CX - 22.0, 79.0, 44.0, 4.0, 2.0, MINT);
+fn heading(page: &mut Canvas, fonts: &Fonts, text: &str, layout: &Layout) {
+    page.text_center(&fonts.heading, text, layout.cx, 55.0, 36.0, INK);
+    page.fill_round_rect(layout.cx - 22.0, 79.0, 44.0, 4.0, 2.0, MINT);
 }
 
-fn draw_clock(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
-    page.text_center(&fonts.heading, "Skyward", CX, 88.0, 34.0, MUTED);
-    page.fill_round_rect(CX - 42.0, 122.0, 84.0, 4.0, 2.0, MINT);
-    page.text_center(&fonts.display, now.clock, CX, 272.0, 198.0, INK);
+fn draw_clock(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>, layout: &Layout) {
+    page.text_center(&fonts.heading, "Skyward", layout.cx, 88.0, 34.0, MUTED);
+    page.fill_round_rect(layout.cx - 42.0, 122.0, 84.0, 4.0, 2.0, MINT);
+    page.text_center(&fonts.display, now.clock, layout.cx, 272.0, 198.0, INK);
 
-    let bar_w = 300.0;
-    let bar_x = CX - bar_w / 2.0;
+    let bar_w = layout.content_w.min(300.0);
+    let bar_x = layout.cx - bar_w / 2.0;
     let bar_y = 492.0;
     let bar_h = 12.0;
     if let Some(b) = &now.info.battery {
@@ -401,37 +430,37 @@ fn draw_clock(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
             INK
         };
         let label = if charging { format!("+ {level}%") } else { format!("{level}%") };
-        page.text_center(&fonts.strong, &label, CX, 432.0, 54.0, tone);
+        page.text_center(&fonts.strong, &label, layout.cx, 432.0, 54.0, tone);
         page.fill_round_rect(bar_x, bar_y, bar_w, bar_h, 6.0, TRACK);
         let filled = (bar_w * level as f32 / 100.0).clamp(0.0, bar_w);
         if filled > 0.0 {
             page.fill_round_rect(bar_x, bar_y, filled, bar_h, 6.0f32.min(filled / 2.0), tone);
         }
     } else {
-        page.text_center(&fonts.strong, "--%", CX, 432.0, 54.0, MUTED);
+        page.text_center(&fonts.strong, "--%", layout.cx, 432.0, 54.0, MUTED);
         page.fill_round_rect(bar_x, bar_y, bar_w, bar_h, 6.0, TRACK);
     }
 }
 
-fn draw_battery(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
-    heading(page, fonts, "电池");
+fn draw_battery(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>, layout: &Layout) {
+    heading(page, fonts, "电池", layout);
     let lang = now.state.lang;
     let Some(b) = &now.info.battery else {
-        page.text_center(&fonts.display, "--", CX, 200.0, 140.0, MUTED);
-        page.text_center(&fonts.body, "暂无电量读数", CX, 300.0, 30.0, MUTED);
+        page.text_center(&fonts.display, "--", layout.cx, 200.0, 140.0, MUTED);
+        page.text_center(&fonts.body, "暂无电量读数", layout.cx, 300.0, 30.0, MUTED);
         return;
     };
     let level = b.level.min(100);
     let charging = b.charging();
     let tone = if charging { MINT } else if level < 15 { WARM } else { INK };
-    page.text_center(&fonts.display, &format!("{level}%"), CX, 160.0, 138.0, INK);
-    page.text_center(&fonts.strong, fmt::charge(lang, b.charge), CX, 252.0, 29.0, tone);
+    page.text_center(&fonts.display, &format!("{level}%"), layout.cx, 160.0, 138.0, INK);
+    page.text_center(&fonts.strong, fmt::charge(lang, b.charge), layout.cx, 252.0, 29.0, tone);
 
-    let bar_w = 380.0;
-    page.fill_round_rect(CX - bar_w / 2.0, 292.0, bar_w, 10.0, 5.0, TRACK);
+    let bar_w = layout.content_w.min(380.0);
+    page.fill_round_rect(layout.cx - bar_w / 2.0, 292.0, bar_w, 10.0, 5.0, TRACK);
     let filled = (bar_w * level as f32 / 100.0).clamp(0.0, bar_w);
     if filled > 0.0 {
-        page.fill_round_rect(CX - bar_w / 2.0, 292.0, filled, 10.0, 5.0f32.min(filled / 2.0), tone);
+        page.fill_round_rect(layout.cx - bar_w / 2.0, 292.0, filled, 10.0, 5.0f32.min(filled / 2.0), tone);
     }
 
     let health = match (b.full, b.design) {
@@ -447,18 +476,21 @@ fn draw_battery(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
         ("温度", temp.unwrap_or_else(|| "—".to_string())),
         ("电压", volts.unwrap_or_else(|| "—".to_string())),
     ];
+    let spacing = (layout.content_w / 4.0).min(170.0);
+    let value_w = (spacing - 8.0).min(160.0);
     for (i, (label, value)) in metrics.iter().enumerate() {
-        let x = CX + (i as f32 - 1.5) * 170.0;
+        let x = layout.cx + (i as f32 - 1.5) * spacing;
         page.text_center(&fonts.heading, label, x, 372.0, 23.0, MUTED);
-        page.text_center_in(&fonts.strong, value, x, 416.0, 32.0, INK, 160.0);
+        page.text_center_in(&fonts.strong, value, x, 416.0, 32.0, INK, value_w);
     }
 }
 
-fn draw_system(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
-    heading(page, fonts, "系统");
+fn draw_system(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>, layout: &Layout) {
+    heading(page, fonts, "系统", layout);
     let i = now.info;
     let l = now.state.lang;
-    page.text_center_in(&fonts.strong, i.os_version.as_deref().unwrap_or("—"), CX, 144.0, 46.0, INK, 820.0);
+    let text_w = layout.content_w.min(820.0);
+    page.text_center_in(&fonts.strong, i.os_version.as_deref().unwrap_or("—"), layout.cx, 144.0, 46.0, INK, text_w);
     let mut parts = Vec::new();
     if let Some(android) = &i.android {
         parts.push(format!("Android {android}"));
@@ -466,8 +498,9 @@ fn draw_system(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
     if let Some(p) = &i.security_patch {
         parts.push(format!("安全补丁 {:04}-{:02}-{:02}", p.year, p.month, p.day));
     }
-    page.text_center_in(&fonts.body, &parts.join(" · "), CX, 198.0, 27.0, MUTED, 820.0);
-    page.fill_rect(CX - 260.0, 231.0, 520.0, 2.0, TRACK);
+    page.text_center_in(&fonts.body, &parts.join(" · "), layout.cx, 198.0, 27.0, MUTED, text_w);
+    let rule_w = layout.content_w.min(520.0);
+    page.fill_rect(layout.cx - rule_w / 2.0, 231.0, rule_w, 2.0, TRACK);
 
     let slot = i.slot.map(|s| s.letter().to_string()).unwrap_or_else(|| "—".to_string());
     let data = fmt::data(l, &now.state.data).to_string();
@@ -477,52 +510,57 @@ fn draw_system(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
         None => "—".to_string(),
     };
     let cols = [("槽位", slot), ("数据", data), ("Bootloader", boot)];
+    let spacing = (layout.content_w / 3.0).min(240.0);
+    let value_w = (spacing - 16.0).min(224.0);
     for (k, (label, value)) in cols.iter().enumerate() {
-        let x = CX + (k as f32 - 1.0) * 240.0;
+        let x = layout.cx + (k as f32 - 1.0) * spacing;
         page.text_center(&fonts.heading, label, x, 280.0, 23.0, MUTED);
-        page.text_center_in(&fonts.strong, value, x, 325.0, 32.0, if k == 0 { MINT } else { INK }, 224.0);
+        page.text_center_in(&fonts.strong, value, x, 325.0, 32.0, if k == 0 { MINT } else { INK }, value_w);
     }
     if let Some(kernel) = &i.kernel {
         let short = kernel.split('-').next().unwrap_or(kernel);
-        page.text_center(&fonts.body, &format!("内核 {short}"), CX, 410.0, 28.0, MUTED);
+        page.text_center(&fonts.body, &format!("内核 {short}"), layout.cx, 410.0, 28.0, MUTED);
     }
 }
 
-fn draw_link(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>) {
-    heading(page, fonts, "连接");
+fn draw_link(page: &mut Canvas, fonts: &Fonts, now: &RearNow<'_>, layout: &Layout) {
+    heading(page, fonts, "连接", layout);
     let s = now.state;
-    page.text_center(&fonts.heading, "无线传文件", CX, 116.0, 26.0, MUTED);
+    page.text_center(&fonts.heading, "无线传文件", layout.cx, 116.0, 26.0, MUTED);
     if s.file_serve {
         let url = s.file_serve_url.as_deref().unwrap_or("正在启动…");
-        page.text_center_in(&fonts.strong, url, CX, 167.0, 37.0, MINT, 840.0);
+        page.text_center_in(&fonts.strong, url, layout.cx, 167.0, 37.0, MINT, layout.content_w.min(840.0));
     } else {
-        page.text_center(&fonts.heading, "未开启", CX, 167.0, 36.0, MUTED);
+        page.text_center(&fonts.heading, "未开启", layout.cx, 167.0, 36.0, MUTED);
     }
-    page.fill_rect(CX - 260.0, 219.0, 520.0, 2.0, TRACK);
+    let rule_w = layout.content_w.min(520.0);
+    page.fill_rect(layout.cx - rule_w / 2.0, 219.0, rule_w, 2.0, TRACK);
 
     let cols = [("USB 传输", s.file_transfer), ("ADB", s.adb), ("WLAN", s.wlan_on)];
+    let spacing = (layout.content_w / 3.0).min(225.0);
     for (k, (label, on)) in cols.iter().enumerate() {
-        let x = CX + (k as f32 - 1.0) * 225.0;
+        let x = layout.cx + (k as f32 - 1.0) * spacing;
         page.text_center(&fonts.heading, label, x, 268.0, 23.0, MUTED);
         page.text_center(&fonts.strong, if *on { "开启" } else { "关闭" }, x, 312.0, 32.0, if *on { MINT } else { MUTED });
     }
     if now.sideloading {
-        page.text_center(&fonts.heading, "等待电脑发送安装包", CX, 397.0, 30.0, WARM);
-        page.text_center(&fonts.body, "adb sideload", CX, 438.0, 25.0, MUTED);
+        page.text_center(&fonts.heading, "等待电脑发送安装包", layout.cx, 397.0, 30.0, WARM);
+        page.text_center(&fonts.body, "adb sideload", layout.cx, 438.0, 25.0, MUTED);
     } else {
-        page.text_center(&fonts.body, "ADB sideload 未在等待", CX, 404.0, 26.0, MUTED);
+        page.text_center(&fonts.body, "ADB sideload 未在等待", layout.cx, 404.0, 26.0, MUTED);
     }
 }
 
-fn draw_progress(page: &mut Canvas, fonts: &Fonts, p: &Progress) {
-    heading(page, fonts, "进度");
-    page.text_center_in(&fonts.heading, &p.title, CX, 143.0, 56.0, INK, 840.0);
-    page.text_center_in(&fonts.body, &p.detail, CX, 207.0, 29.0, MUTED, 840.0);
+fn draw_progress(page: &mut Canvas, fonts: &Fonts, p: &Progress, layout: &Layout) {
+    heading(page, fonts, "进度", layout);
+    let text_w = layout.content_w.min(840.0);
+    page.text_center_in(&fonts.heading, &p.title, layout.cx, 143.0, 56.0, INK, text_w);
+    page.text_center_in(&fonts.body, &p.detail, layout.cx, 207.0, 29.0, MUTED, text_w);
     if let Some(share) = p.share {
         let share = share.clamp(0.0, 1.0);
-        page.text_center(&fonts.display, &format!("{}%", (share * 100.0).round() as u32), CX, 315.0, 142.0, INK);
-        let bar_w = 520.0;
-        let bar_x = CX - bar_w / 2.0;
+        page.text_center(&fonts.display, &format!("{}%", (share * 100.0).round() as u32), layout.cx, 315.0, 142.0, INK);
+        let bar_w = layout.content_w.min(520.0);
+        let bar_x = layout.cx - bar_w / 2.0;
         let bar_y = 416.0;
         let bar_h = 12.0;
         page.fill_round_rect(bar_x, bar_y, bar_w, bar_h, 6.0, TRACK);
@@ -531,26 +569,26 @@ fn draw_progress(page: &mut Canvas, fonts: &Fonts, p: &Progress) {
             page.fill_round_rect(bar_x, bar_y, filled, bar_h, 6.0f32.min(filled / 2.0), MINT);
         }
     } else {
-        page.text_center(&fonts.strong, "请稍候…", CX, 315.0, 56.0, MUTED);
+        page.text_center(&fonts.strong, "请稍候…", layout.cx, 315.0, 56.0, MUTED);
     }
-    page.text_center(&fonts.heading, "请勿断电，等待完成", CX, 520.0, 28.0, WARM);
+    page.text_center(&fonts.heading, "请勿断电，等待完成", layout.cx, 520.0, 28.0, WARM);
 }
 
 /// Draw the rear status page in landscape.
-fn draw(fonts: &Fonts, page_no: usize, now: &RearNow<'_>, progress: Option<&Progress>) -> Canvas {
-    let mut page = Canvas::new(PAGE_W, PAGE_H);
+fn draw(fonts: &Fonts, page_no: usize, now: &RearNow<'_>, progress: Option<&Progress>, layout: &Layout) -> Canvas {
+    let mut page = Canvas::new(layout.page_w, layout.page_h);
     page.clear(BACKGROUND);
     if let Some(p) = progress {
-        draw_progress(&mut page, fonts, p);
+        draw_progress(&mut page, fonts, p, layout);
         return page;
     }
     match page_no {
-        0 => draw_clock(&mut page, fonts, now),
-        1 => draw_battery(&mut page, fonts, now),
-        2 => draw_system(&mut page, fonts, now),
-        _ => draw_link(&mut page, fonts, now),
+        0 => draw_clock(&mut page, fonts, now, layout),
+        1 => draw_battery(&mut page, fonts, now, layout),
+        2 => draw_system(&mut page, fonts, now, layout),
+        _ => draw_link(&mut page, fonts, now, layout),
     }
-    dots(&mut page, page_no);
+    dots(&mut page, page_no, layout);
     page
 }
 

@@ -11,6 +11,8 @@ Skyward is a recovery written in Rust, from scratch.
 > This tree is a modified fork of [Skyward](https://github.com/kirklin/skyward), synced to **0.6.1**, with Root management from [Kinaxie/skyward](https://github.com/Kinaxie/skyward). It is adapted to the Xiaomi 18 Pro Max (madrid) and changes the interface, pull-down quick panel, themes, system readings, Root detection, build information, the rear-panel status display and slot switching guards. See [CHANGELOG.md](CHANGELOG.md) (Chinese) for the full list.
 >
 > Built by 酷安众泰集团门卫大爷. Licensed under AGPL-3.0-or-later, as upstream 0.6.1. No stock firmware is included.
+>
+> This branch also adds Xiaomi 18 Pro (`hongkong`) and Xiaomi 18 (`venice`) configurations; see [Supported devices](#supported-devices).
 
 <p align="center">
   <img src="assets/home.png" width="30%" alt="Home">
@@ -114,6 +116,7 @@ waits to be merged, super and the logical partitions in it are not flashed.
 
 | Device | Codename | Tested system version |
 | --- | --- | --- |
+| Xiaomi 18 Pro | `hongkong` | OS4.0.37.0.XFRCNXM (Android 17) |
 | Xiaomi 17 Ultra | `nezha` | OS4.0.4.0.XPACNXM (Android 17) |
 | Xiaomi 13 Ultra | `ishtar` | OS3.0.308.0.WMACNXM (Android 16) |
 | REDMI K60 Pro | `socrates` | OS4.0.0.24.XMKCNXM (Android 17) |
@@ -130,6 +133,7 @@ not been verified.
 
 | Device | Codename | Built on |
 | --- | --- | --- |
+| 🚧 Xiaomi 18 | `venice` | OS4.0.8.0.XEQCNXM (Android 17) |
 | 🚧 Xiaomi 13 | `fuxi` | OS3.0.309.0.WMCCNXM (Android 16) |
 | 🚧 Xiaomi 13 Pro | `nuwa` | OS3.0.312.0.WMBCNXM (Android 16) |
 | 🚧 Xiaomi 14 | `houji` | OS4.0.2.0.XNCCNXM (Android 17) |
@@ -160,6 +164,8 @@ not been verified.
 | 🚧 Xiaomi Pad 8 Pro | `piano` | OS4.0.6.0.XPYCNXM (Android 17) |
 | 🚧 Xiaomi MIX Flip 2 | `bixi` | OS4.0.0.11.XOHCNXM (Android 17) |
 | 🚧 Xiaomi MIX Flip | `ruyi` | OS3.0.305.0.WNIMIXM (Android 16) |
+
+`hongkong` also builds for beta OS4.0.100.4.XFRCNXM and `venice` for beta OS4.0.100.1.XEQCNXM; those beta images have not been device-tested.
 
 `bixi` and `ruyi` are foldables. Their configurations mark the outer panel with
 `[display] cover_display = true`; the pages move to the cover when the phone is
@@ -281,6 +287,17 @@ target/release/skyward-pack recovery \
   --mono-license resources/fonts/KirkMono-OFL.txt \
   --out target/skyward-nezha.img
 ```
+
+### Building for Xiaomi 18 Pro and Xiaomi 18
+
+Use the same vendor_boot packer with the matching device configuration:
+
+```sh
+python scripts/build-madrid.py --stock vendor_boot.img --config devices/hongkong.toml --out target/skyward-hongkong.img
+python scripts/build-madrid.py --stock vendor_boot.img --config devices/venice.toml --out target/skyward-venice.img
+```
+
+The 18 Pro has a 912×596 rear status panel with a 296 px left camera cutout; `devices/hongkong.toml` carries its layout. Xiaomi 18 has no rear panel and uses the same 1120×2436 primary panel.
 
 ### Building for madrid
 

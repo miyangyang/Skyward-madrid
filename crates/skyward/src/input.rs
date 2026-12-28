@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Context, Result};
 use evdev::raw_stream::RawDevice;
 use evdev::{AbsoluteAxisCode, EventSummary, InputEvent, KeyCode, PropType, SynchronizationCode};
-use skyward_config::{Transform, Write};
+use skyward_config::{Touch as TouchConfig, Transform, Write};
 use skyward_sys::sleep::Wakeful;
 use skyward_ui::app::{Key, Touch};
 use skyward_ui::slots::Slots;
@@ -267,6 +267,11 @@ pub struct Inputs {
     /// The device to take as the panel, where the first direct multitouch
     /// device is not the one that gives the page its coordinates.
     remapped_device: Option<PathBuf>,
+    /// The main panel's named input device, where a phone has more than
+    /// one touchscreen and the input numbers can change across boots.
+    input_name: Option<String>,
+    /// The rear panel's landscape page size, where the phone has one.
+    rear_size: Option<(f32, f32)>,
     transform: Transform,
     w: f32,
     h: f32,
@@ -276,7 +281,7 @@ pub struct Inputs {
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, remapped_device: Option<String>, transform: Transform, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch: &TouchConfig, rear_size: Option<(f32, f32)>) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -298,9 +303,11 @@ impl Inputs {
             rear: None,
             buttons: Vec::new(),
             seen: HashSet::new(),
-            touch_writes,
-            remapped_device: remapped_device.map(PathBuf::from),
-            transform,
+            touch_writes: touch.writes.clone(),
+            remapped_device: touch.remapped_device.clone().map(PathBuf::from),
+            input_name: touch.input_name.clone(),
+            rear_size,
+            transform: touch.transform,
             w: w as f32,
             h: h as f32,
             cw: 0.0,
@@ -346,13 +353,18 @@ impl Inputs {
                 continue;
             }
             let direct = dev.properties().contains(PropType::DIRECT);
-            let is_rear = dev.name().is_some_and(|name| name == "Xiaomi_Touch_Input_1");
+            let name = dev.name();
+            // Only a phone that configured a rear display treats the second
+            // Xiaomi touch device as its rear digitizer. On a phone without
+            // one, a lone controller named Input_1 is the main panel.
+            let is_rear = self.rear_size.is_some() && name == Some("Xiaomi_Touch_Input_1");
+            let wanted = self.input_name.as_deref().is_none_or(|wanted| name == Some(wanted));
             let mt = dev
                 .supported_absolute_axes()
                 .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X) && a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
             let keys = dev.supported_keys().is_some_and(|k| KEYS.iter().any(|c| k.contains(*c)));
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
-            if direct && mt && self.panel.is_none() && !is_rear {
+            if direct && mt && self.panel.is_none() && !is_rear && wanted {
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.panel = Some(Panel::new(path, dev, self.transform, self.w, self.h, false)?);
                 arm(&self.touch_writes, "as it came up")?;
@@ -371,16 +383,18 @@ impl Inputs {
                     Err(e) => eprintln!("the cover touchscreen was not taken: {e:#}"),
                 }
             } else if is_rear && mt && self.rear.is_none() {
-                // The rear panel of a madrid reports in the 976 × 596 frame the
-                // status page is drawn in (the panel scans it out turned a
-                // quarter). Taps only ask for the next card, so no turn is
-                // applied to its coordinates.
-                match Panel::new(path, dev, Transform::None, 976.0, 596.0, false) {
-                    Ok(panel) => {
-                        self.wakeful.add(panel.dev.as_raw_fd())?;
-                        self.rear = Some(panel);
+                // The rear panel reports in the landscape frame the status
+                // page is drawn in (the panel scans it out turned a quarter).
+                // Taps only ask for the next card, so no turn is applied to
+                // its coordinates.
+                if let Some((rear_w, rear_h)) = self.rear_size {
+                    match Panel::new(path, dev, Transform::None, rear_w, rear_h, false) {
+                        Ok(panel) => {
+                            self.wakeful.add(panel.dev.as_raw_fd())?;
+                            self.rear = Some(panel);
+                        }
+                        Err(e) => eprintln!("the rear touchscreen was not taken: {e:#}"),
                     }
-                    Err(e) => eprintln!("the rear touchscreen was not taken: {e:#}"),
                 }
             } else if keys {
                 set_nonblocking(dev.as_raw_fd()).context("make buttons non-blocking")?;

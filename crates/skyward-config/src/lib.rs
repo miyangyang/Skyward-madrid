@@ -332,6 +332,9 @@ pub struct Device {
     pub model: String,
     #[serde(default = "default_true")]
     pub ab: bool,
+    /// Supply wake locks to a vendor HAL that needs them in recovery.
+    #[serde(default)]
+    pub serve_wake_locks: bool,
     /// SoC marketing name shown on the About page.
     #[serde(default)]
     pub soc: Option<Names>,
@@ -358,6 +361,28 @@ pub struct Display {
     /// The phone has a second, cover panel, as a foldable's outer screen.
     #[serde(default, alias = "covers")]
     pub cover_display: bool,
+    /// The rear status display, for phones such as the Xiaomi 18 Pro series
+    /// that show a second page on the back. The numbers are the landscape
+    /// page (e.g. 976×596 on madrid, 912×596 on hongkong); the panel scans
+    /// it out turned a quarter clockwise.
+    #[serde(default)]
+    pub rear_display: Option<RearDisplay>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct RearDisplay {
+    pub width: u32,
+    pub height: u32,
+    /// Half the width of the rear camera cutout, in pixels. The cards are
+    /// centred this far past the page's midpoint, so they sit in the part
+    /// the cutout leaves visible. Hongkong's 296 px cutout is 148 here;
+    /// madrid's is 44.
+    #[serde(default = "default_rear_clearance")]
+    pub camera_clearance: u32,
+}
+
+fn default_rear_clearance() -> u32 {
+    44
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -387,6 +412,11 @@ pub struct Touch {
     /// that remaps the panel's coordinates makes a virtual one.
     #[serde(default)]
     pub remapped_device: Option<String>,
+    /// The name of the main panel's input device, where a phone has more
+    /// than one Goodix controller and the input numbers can change across
+    /// boots. A phone with a rear status panel also has a second digitizer.
+    #[serde(default)]
+    pub input_name: Option<String>,
     /// What is written once the touchscreen's input device has appeared,
     /// each value to its file: the driver makes that device as the last
     /// step of starting the controller.
@@ -633,6 +663,19 @@ impl DeviceConfig {
         if let Some(path) = &cfg.touch.remapped_device {
             ensure!(Path::new(path).has_root(), "[touch] remapped_device: {path} is not an absolute path");
         }
+        if let Some(name) = &cfg.touch.input_name {
+            ensure!(!name.trim().is_empty(), "[touch] input_name cannot be blank");
+        }
+        if let Some(rear) = &cfg.display.rear_display {
+            ensure!(
+                rear.width > 0 && rear.height > 0 && rear.width != rear.height
+                    && rear.width > rear.camera_clearance.saturating_mul(2) + 48,
+                "[display] rear_display: {0}x{1} leaves no width after its {2} px camera cutout",
+                rear.width,
+                rear.height,
+                rear.camera_clearance.saturating_mul(2)
+            );
+        }
         for name in &cfg.partitions.mounted {
             ensure!(!name.is_empty() && !name.contains('/'), "[partitions] mounted: {name} is not a partition's name");
         }
@@ -735,6 +778,28 @@ impl DeviceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hongkong_has_w1_wake_locks_and_its_own_rear_display() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/hongkong.toml")).unwrap();
+        assert!(cfg.device.serve_wake_locks);
+        assert_eq!(cfg.display.density, 480);
+        assert_eq!(cfg.display.rear_display, Some(RearDisplay { width: 912, height: 596, camera_clearance: 148 }));
+        assert_eq!(cfg.touch.input_name.as_deref(), Some("Xiaomi_Touch_Input_0"));
+        assert!(!cfg.services.iter().any(|s| s.ready_service.as_deref() == Some("android.system.suspend.ISystemSuspend/default")));
+        let madrid = DeviceConfig::parse(include_str!("../../../devices/madrid.toml")).unwrap();
+        assert_eq!(madrid.display.rear_display, Some(RearDisplay { width: 976, height: 596, camera_clearance: 44 }));
+    }
+
+    #[test]
+    fn venice_has_no_rear_display_and_uses_wake_locks() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/venice.toml")).unwrap();
+        assert_eq!((cfg.device.codename.as_str(), cfg.device.model.as_str()), ("venice", "Xiaomi 18"));
+        assert!(cfg.device.serve_wake_locks);
+        assert!(cfg.display.rear_display.is_none());
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1120, 2436, 480));
+        assert!(cfg.modules.load.iter().any(|n| n == "stm_st54se_gpio"));
+    }
 
     #[test]
     fn every_device_configuration_parses() {

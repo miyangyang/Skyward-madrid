@@ -1,0 +1,91 @@
+# Xiaomi 18 Pro (hongkong), China, Android 17.
+# W1 wake-lock fix validated on OS4.0.37.0.XFRCNXM; the custom UI is a new port.
+# No standalone recovery: build on the matching stock vendor_boot.
+[device]
+# Use the recovery wake-lock provider before NXP Weaver, not Android's full suspend daemon.
+serve_wake_locks = true
+codename = "hongkong"
+brand = "Xiaomi"
+model = "Xiaomi 18 Pro"
+ab = true
+soc = { hans = "SM8950", hant = "SM8950", en = "SM8950" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+# Stock odm/etc/build.prop: persist.sys.miui_resolution
+[display]
+width = 1120
+height = 2436
+# Use the panel's system density (480). At 1120 px this is 373.3 dp, the
+# same layout scale the installed system uses. The r2 experiment at 445
+# made the recovery pages smaller than the system; r3 restores the system
+# scale while keeping the corrected rear-panel geometry below.
+density = 480
+# The back panel is 912x596 and Android reports a 296 px left camera cutout.
+# Shift the page centre by half that cutout (148 px), leaving a 616 px
+# visible area; the rear layout fits its content into 568 px with margins.
+rear_display = { width = 912, height = 596, camera_clearance = 148 }
+
+# Dual digitizers. Bind the primary Xiaomi input by name, never event order.
+# Verify the numeric suffix on hardware (the driver uses Xiaomi_Touch_Input_%d).
+[touch]
+input_name = "Xiaomi_Touch_Input_0"
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# GT9926 (front) and GT9615 (rear), in stock modules.load order.
+# The built-in NXP Weaver plan loads nxp-nci and applies the /dev/nq-nci
+# rule before starting the secure element HAL.
+load = ["xiaomi_touch", "goodix_core_9926", "goodix_core"]
+
+[firmware]
+partition = "modem"
+
+[partitions]
+mounted = ["persist"]
+
+[avb]
+writable = false
+verification = false
+
+# /vendor/etc/init/hw/init.qti.kernel.rc: kernel-post-boot.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# Use the stock ODM touch reporter with its stock HAL and algorithm.
+# Do not wait on optional diagnostic nodes or enable raw mode by hand.
+[[service]]
+path = "/odm/bin/touch_report_debug"
+optional = true
+libraries = ["/odm/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system_ext/lib64", "/system/lib64"]
+user = "root"
+groups = ["root", "system", "input", "uhid"]
+
+# ro.hardware.wlan.chip and /vendor/etc/wifi/fig_v2 on this build.
+[wlan]
+modules = ["qca_cld3_fig_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/fig_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/fig_v2/WCNSS_qcom_cfg.ini" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# DTBO enables qcom,hv-haptics; the stock recovery loads qcom-hv-haptics.
+# Read the actual LRA resonance from the driver, not a fixed period. Start
+# conservatively; the UI continues without vibration if the node is absent.
+[haptics]
+resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+strength = { lightest = 0.20, strongest = 0.50 }
+
+# Xiaomi's full-package query only. No standalone recovery partition.
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"

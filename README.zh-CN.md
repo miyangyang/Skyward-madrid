@@ -9,6 +9,8 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 > **定制说明（madrid，OS4.0.37.0.XEOCNXM）**
 >
 > 本仓库基于 [Skyward](https://github.com/kirklin/skyward)，已同步至 **0.6.1**，并合并了 [Kinaxie/skyward](https://github.com/Kinaxie/skyward) 的 Root 管理，适配小米 18 Pro Max（madrid）。相对上游修改了界面、下拉快捷面板、主题、系统读数、Root 检测、编译信息和副屏状态显示，并加入槽位切换保护；文件多选等能力采用上游新版实现。完整列表见 [CHANGELOG.md](CHANGELOG.md)。编译：酷安众泰集团门卫大爷。许可证为 AGPL-3.0-or-later（与上游 0.6.1 一致），仓库不包含原厂固件。
+>
+> 本分支同时加入了小米 18 Pro（`hongkong`）和小米 18（`venice`）的适配，见[支持设备](#支持设备)。
 
 <p align="center">
   <img src="assets/home.png" width="30%" alt="首页">
@@ -133,6 +135,8 @@ Skyward 是使用 Rust 编写的 recovery，从零开始编写。
 | 🚧 小米平板 8 Pro | `piano` | OS4.0.6.0.XPYCNXM（Android 17） |
 | 🚧 小米 MIX Flip 2 | `bixi` | OS4.0.0.11.XOHCNXM（Android 17） |
 | 🚧 小米 MIX Flip | `ruyi` | OS3.0.305.0.WNIMIXM（Android 16） |
+
+`hongkong` 还构建了 Beta OS4.0.100.4.XFRCNXM，`venice` 还构建了 Beta OS4.0.100.1.XEQCNXM；这两个 Beta 镜像未做设备验证。
 
 `bixi` 和 `ruyi` 是折叠屏，配置里用 `[display] cover_display = true` 标记了外屏；合盖后页面切到外屏，开盖切回内屏。
 
