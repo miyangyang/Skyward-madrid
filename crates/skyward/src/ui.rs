@@ -1419,7 +1419,7 @@ struct Pages<'a> {
     /// 0 while the phone's own screen shows the pages, 1 while the cover
     /// does.
     screen_which: usize,
-    /// The rear status display of a Xiaomi 18 Pro Max, opened beside the
+    /// The rear status display of a Xiaomi 18 Pro series phone, opened beside the
     /// front screen where the phone has one.
     rear: Option<crate::rear::Rear>,
     keeper: Keeper,
@@ -1592,7 +1592,8 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.remapped_device.clone(), cfg.touch.transform, cfg.touch.writes.clone())?;
+        let rear_size = cfg.display.rear_display.map(|r| (r.width as f32, r.height as f32));
+        let inputs = Inputs::open(w, h, &cfg.touch, rear_size)?;
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
@@ -1842,10 +1843,10 @@ impl<'a> Pages<'a> {
             seen: None,
             drive_at: Instant::now(),
         };
-        if cfg.device.codename == "madrid" {
-            match crate::rear::Rear::open(&pages.surface) {
+        if let Some(rear_cfg) = cfg.display.rear_display.as_ref() {
+            match crate::rear::Rear::open(&pages.surface, rear_cfg) {
                 Ok(rear) => pages.rear = Some(rear),
-                Err(e) => eprintln!("madrid rear display unavailable: {e:#}"),
+                Err(e) => eprintln!("rear display unavailable: {e:#}"),
             }
         }
         Ok(pages)
@@ -2386,7 +2387,7 @@ impl<'a> Pages<'a> {
               };
               match rear.update(&mut self.surface, panel.is_some(), &now, &self.fonts) {
                   Ok(()) => self.rear = Some(rear),
-                  Err(e) => eprintln!("madrid rear display: {e:#}"),
+                  Err(e) => eprintln!("rear display: {e:#}"),
               }
           }
           Ok((panel.is_some(), shown))

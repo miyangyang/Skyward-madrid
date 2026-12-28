@@ -68,6 +68,7 @@ os_version_prop = "ro.mi.os.version.incremental"
 width = 1208
 height = 2624
 density = 480
+rear_display = { width = 976, height = 596, camera_clearance = 44 }
 
 # Neither the phone's recovery list (443 modules) nor its normal one (151)
 # names a touchscreen driver, and the vendor_boot ramdisk carries none. The

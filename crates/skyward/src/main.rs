@@ -46,6 +46,8 @@ mod services;
 #[cfg(target_os = "android")]
 mod settings;
 #[cfg(target_os = "android")]
+mod suspend;
+#[cfg(target_os = "android")]
 mod systems;
 #[cfg(target_os = "android")]
 mod touch;
@@ -322,7 +324,7 @@ fn start() -> Result<()> {
             let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
             let libraries = secure::libraries()?;
             services::start(&services, libraries.as_deref())?;
-            keys::start(&keys::found(slot, libraries.as_deref())?.steps?, &module_folders(&cfg)?)?;
+            keys::start(&keys::found(slot, libraries.as_deref())?.steps?, &module_folders(&cfg)?, &cfg)?;
             loop {
                 std::thread::park();
             }
@@ -682,6 +684,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
+    if cfg.device.serve_wake_locks {
+        registering.push(suspend::SERVICE.to_string());
+    }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
@@ -703,7 +708,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     for line in keys::describe(&steps) {
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
-    keys::start(&steps, &module_folders(cfg)?)?;
+    keys::start(&steps, &module_folders(cfg)?, cfg)?;
     agree_on_the_notes_key(&registering)
 }
 

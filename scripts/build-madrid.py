@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Build a Skyward vendor_boot image for the Xiaomi 18 Pro Max (madrid).
+"""Build a Skyward vendor_boot image for a Xiaomi 18-series phone.
 
-madrid has no recovery partition: Skyward runs from the recovery ramdisk
-fragment inside vendor_boot.  This script takes the stock vendor_boot.img of
-the matching system build, injects the built Skyward programs, the device
+The Xiaomi 18 series has no recovery partition: Skyward runs from the recovery
+ramdisk fragment inside vendor_boot.  This script takes the stock vendor_boot.img
+of the matching system build, injects the built Skyward programs, the device
 configuration and the fonts into that fragment, and rebuilds the AVB footer.
 
 It is based on the packing work of Skyward (GPL-3.0-or-later, Kirk Lin) and
@@ -107,7 +107,7 @@ def ent(name, mode, body, ino):
 def main():
     root = Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser(
-        description="Build a Skyward vendor_boot image for Xiaomi 18 Pro Max (madrid).",
+        description="Build a Skyward vendor_boot image for a Xiaomi 18-series phone.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--stock", required=True, type=Path,
